@@ -12,8 +12,39 @@ import '../../library/widgets/document_card.dart';
 import '../../library/widgets/document_grid_card.dart';
 import '../controllers/collections_controller.dart';
 
-class CollectionDetailView extends StatelessWidget {
+class CollectionDetailView extends StatefulWidget {
   const CollectionDetailView({super.key});
+
+  @override
+  State<CollectionDetailView> createState() => _CollectionDetailViewState();
+}
+
+class _CollectionDetailViewState extends State<CollectionDetailView> {
+  final _searchQuery = ''.obs;
+  final _isSearchVisible = false.obs;
+  final _searchController = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    _searchQuery.close();
+    _isSearchVisible.close();
+    super.dispose();
+  }
+
+  void _toggleSearch() {
+    _isSearchVisible.value = !_isSearchVisible.value;
+    if (!_isSearchVisible.value) {
+      _searchQuery.value = '';
+      _searchController.clear();
+    }
+  }
+
+  List<PdfDocument> _filterDocuments(List<PdfDocument> docs) {
+    final query = _searchQuery.value.toLowerCase().trim();
+    if (query.isEmpty) return docs;
+    return docs.where((d) => d.title.toLowerCase().contains(query)).toList();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -32,6 +63,11 @@ class CollectionDetailView extends StatelessWidget {
           onPressed: () => Get.back(),
         ),
         actions: [
+          IconButton(
+            icon: const Icon(Iconsax.search_normal),
+            onPressed: _toggleSearch,
+            tooltip: l10n.tr('search'),
+          ),
           Obx(
             () => IconButton(
               icon: Icon(_getViewModeIcon(libraryController.viewMode.value)),
@@ -41,42 +77,121 @@ class CollectionDetailView extends StatelessWidget {
           const SizedBox(width: 20),
         ],
       ),
-      body: Obx(() {
-        final documents = collectionsController.getDocumentsInCollection(
-          collection,
-        );
+      body: Column(
+        children: [
+          Obx(() => _buildSearchBar(l10n, theme)),
+          Expanded(
+            child: Obx(() {
+              final allDocuments = collectionsController
+                  .getDocumentsInCollection(collection);
+              final documents = _filterDocuments(allDocuments);
 
-        if (documents.isEmpty) {
-          return _buildEmptyState(context, l10n, theme, collectionColor);
-        }
+              if (allDocuments.isEmpty) {
+                return _buildEmptyState(context, l10n, theme, collectionColor);
+              }
 
-        switch (libraryController.viewMode.value) {
-          case LibraryViewMode.list:
-            return _buildListView(
-              documents,
-              libraryController,
-              collectionsController,
-              l10n,
-              context,
-            );
-          case LibraryViewMode.grid:
-            return _buildGridView(
-              documents,
-              libraryController,
-              collectionsController,
-              l10n,
-              context,
-            );
-          case LibraryViewMode.staggered:
-            return _buildStaggeredView(
-              documents,
-              libraryController,
-              collectionsController,
-              l10n,
-              context,
-            );
-        }
-      }),
+              if (documents.isEmpty) {
+                return Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(32),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Iconsax.search_normal,
+                          size: 48,
+                          color: theme.colorScheme.onSurface.withValues(
+                            alpha: 0.3,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        Text(
+                          l10n
+                              .tr('noSearchResults')
+                              .replaceAll('{query}', _searchQuery.value),
+                          style: theme.textTheme.titleMedium,
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }
+
+              switch (libraryController.viewMode.value) {
+                case LibraryViewMode.list:
+                  return _buildListView(
+                    documents,
+                    libraryController,
+                    collectionsController,
+                    l10n,
+                    context,
+                  );
+                case LibraryViewMode.grid:
+                  return _buildGridView(
+                    documents,
+                    libraryController,
+                    collectionsController,
+                    l10n,
+                    context,
+                  );
+                case LibraryViewMode.staggered:
+                  return _buildStaggeredView(
+                    documents,
+                    libraryController,
+                    collectionsController,
+                    l10n,
+                    context,
+                  );
+              }
+            }),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSearchBar(LocalizationService l10n, ThemeData theme) {
+    if (!_isSearchVisible.value) return const SizedBox.shrink();
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      child: TextField(
+        controller: _searchController,
+        autofocus: true,
+        onChanged: (value) => _searchQuery.value = value,
+        decoration: InputDecoration(
+          hintText: l10n.tr('searchDocuments'),
+          prefixIcon: const Icon(Iconsax.search_normal, size: 20),
+          suffixIcon: IconButton(
+            icon: const Icon(Icons.close_rounded, size: 20),
+            onPressed: _toggleSearch,
+          ),
+          isDense: true,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 10,
+          ),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(
+              color: theme.colorScheme.outline.withValues(alpha: 0.3),
+            ),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(
+              color: theme.colorScheme.outline.withValues(alpha: 0.3),
+            ),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: theme.colorScheme.primary),
+          ),
+          filled: true,
+          fillColor: theme.colorScheme.surfaceContainerHighest,
+        ),
+      ),
     );
   }
 

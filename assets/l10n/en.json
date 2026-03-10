@@ -84,5 +84,10 @@
   "lockZoom": "Lock Zoom",
   "clearDrawings": "Clear Drawings",
   "clearDrawingsConfirm": "Are you sure you want to clear all drawings on this page?",
-  "strokeWidth": "Stroke Width"
+  "strokeWidth": "Stroke Width",
+  "highlightCount": "{count} highlights",
+  "searchDocuments": "Search documents...",
+  "searchHighlights": "Search highlights...",
+  "searchCollections": "Search collections...",
+  "noSearchResults": "No results for \"{query}\""
 }

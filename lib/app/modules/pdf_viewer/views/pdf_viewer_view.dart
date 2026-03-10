@@ -160,156 +160,162 @@ class PdfViewerView extends GetView<PdfViewerController> {
           controller.annotationMode.value == AnnotationMode.drawing ||
           controller.annotationMode.value == AnnotationMode.eraser;
 
-      return GestureDetector(
-        // Disable tap interception in highlight mode so text selection works on mobile,
-        // and in drawing/eraser mode so drawing gestures are not interfered with
-        onTap: isHighlightMode || isDrawingOrEraser
-            ? null
-            : controller.toggleToolbar,
-        child: pdf.PdfViewer.file(
-          controller.pdfFile.path,
-          controller: controller.pdfViewerController,
-          params: pdf.PdfViewerParams(
-            enableTextSelection: isHighlightMode,
-            panEnabled: true,
-            // Lock horizontal scroll when zoom is locked, allowing only vertical scrolling
-            panAxis: isZoomLocked ? PanAxis.vertical : PanAxis.free,
-            // Prevent zoom changes when zoom is locked
-            scaleEnabled: !isZoomLocked,
-            pageDropShadow: BoxShadow(
-              color: theme.shadowColor.withValues(alpha: 0.3),
-              blurRadius: 8,
-              offset: const Offset(2, 2),
-            ),
-            backgroundColor: theme.scaffoldBackgroundColor,
-            onPageChanged: (page) => controller.onPageChanged(page ?? 1),
-            loadingBannerBuilder: (context, bytesDownloaded, totalBytes) {
-              return Center(
-                child: CircularProgressIndicator(
-                  color: theme.colorScheme.primary,
-                ),
+      final pdfViewerWidget = pdf.PdfViewer.file(
+        controller.pdfFile.path,
+        key: const ValueKey('pdf_viewer'),
+        controller: controller.pdfViewerController,
+        params: pdf.PdfViewerParams(
+          enableTextSelection: isHighlightMode,
+          panEnabled: true,
+          // Lock horizontal scroll when zoom is locked, allowing only vertical scrolling
+          panAxis: isZoomLocked ? PanAxis.vertical : PanAxis.free,
+          // Prevent zoom changes when zoom is locked
+          scaleEnabled: !isZoomLocked,
+          pageDropShadow: BoxShadow(
+            color: theme.shadowColor.withValues(alpha: 0.3),
+            blurRadius: 8,
+            offset: const Offset(2, 2),
+          ),
+          backgroundColor: theme.scaffoldBackgroundColor,
+          onPageChanged: (page) => controller.onPageChanged(page ?? 1),
+          loadingBannerBuilder: (context, bytesDownloaded, totalBytes) {
+            return Center(
+              child: CircularProgressIndicator(
+                color: theme.colorScheme.primary,
+              ),
+            );
+          },
+          onViewerReady: (document, viewerController) {
+            controller.onViewerReady(document, viewerController);
+          },
+          // Handle text selection for highlighting
+          onTextSelectionChange: isHighlightMode
+              ? (selections) {
+                  if (selections.isNotEmpty) {
+                    // Show highlight button
+                    _showHighlightDialog(selections.first);
+                  }
+                }
+              : null,
+          pagePaintCallbacks: [
+            // Paint search results - always add callback, check inside
+            (canvas, pageRect, page) {
+              controller.textSearcher?.pageTextMatchPaintCallback(
+                canvas,
+                pageRect,
+                page,
               );
             },
-            onViewerReady: (document, viewerController) {
-              controller.onViewerReady(document, viewerController);
+            // Paint highlights - using O(1) cache lookup
+            (canvas, pageRect, page) {
+              final pageHighlights = controller.getHighlightsForPage(
+                page.pageNumber - 1,
+              );
+
+              for (final highlight in pageHighlights) {
+                final paint = Paint()
+                  ..color = highlight.color
+                  ..style = PaintingStyle.fill;
+
+                for (final rect in highlight.rects) {
+                  // Scale rect from normalized (0-1) to page coordinates
+                  final scaledRect = Rect.fromLTRB(
+                    pageRect.left + rect.left * pageRect.width,
+                    pageRect.top + rect.top * pageRect.height,
+                    pageRect.left + rect.right * pageRect.width,
+                    pageRect.top + rect.bottom * pageRect.height,
+                  );
+                  canvas.drawRect(scaledRect, paint);
+                }
+              }
             },
-            // Handle text selection for highlighting
-            onTextSelectionChange: isHighlightMode
-                ? (selections) {
-                    if (selections.isNotEmpty) {
-                      // Show highlight button
-                      _showHighlightDialog(selections.first);
-                    }
-                  }
-                : null,
-            pagePaintCallbacks: [
-              // Paint search results - always add callback, check inside
-              (canvas, pageRect, page) {
-                controller.textSearcher?.pageTextMatchPaintCallback(
-                  canvas,
-                  pageRect,
-                  page,
-                );
-              },
-              // Paint highlights - using O(1) cache lookup
-              (canvas, pageRect, page) {
-                final pageHighlights = controller.getHighlightsForPage(
-                  page.pageNumber - 1,
-                );
+            // Paint drawings
+            (canvas, pageRect, page) {
+              final drawing = controller.getDrawingForPage(page.pageNumber - 1);
+              if (drawing == null) return;
 
-                for (final highlight in pageHighlights) {
-                  final paint = Paint()
-                    ..color = highlight.color
-                    ..style = PaintingStyle.fill;
+              for (final stroke in drawing.strokes) {
+                if (stroke.isEraser) continue;
 
-                  for (final rect in highlight.rects) {
-                    // Scale rect from normalized (0-1) to page coordinates
-                    final scaledRect = Rect.fromLTRB(
-                      pageRect.left + rect.left * pageRect.width,
-                      pageRect.top + rect.top * pageRect.height,
-                      pageRect.left + rect.right * pageRect.width,
-                      pageRect.top + rect.bottom * pageRect.height,
+                final paint = Paint()
+                  ..color = stroke.color
+                  ..style = PaintingStyle.stroke
+                  ..strokeWidth = stroke.strokeWidth
+                  ..strokeCap = StrokeCap.round
+                  ..strokeJoin = StrokeJoin.round;
+
+                final points = stroke.points;
+                if (points.isEmpty) continue;
+
+                if (points.length == 1) {
+                  // Draw a single point as a circle
+                  final p = Offset(
+                    pageRect.left + points.first.dx * pageRect.width,
+                    pageRect.top + points.first.dy * pageRect.height,
+                  );
+                  canvas.drawCircle(
+                    p,
+                    stroke.strokeWidth / 2,
+                    paint..style = PaintingStyle.fill,
+                  );
+                } else {
+                  // Draw path
+                  final path = Path();
+                  final firstPoint = Offset(
+                    pageRect.left + points.first.dx * pageRect.width,
+                    pageRect.top + points.first.dy * pageRect.height,
+                  );
+                  path.moveTo(firstPoint.dx, firstPoint.dy);
+
+                  for (var i = 1; i < points.length - 1; i++) {
+                    final p0 = Offset(
+                      pageRect.left + points[i].dx * pageRect.width,
+                      pageRect.top + points[i].dy * pageRect.height,
                     );
-                    canvas.drawRect(scaledRect, paint);
+                    final p1 = Offset(
+                      pageRect.left + points[i + 1].dx * pageRect.width,
+                      pageRect.top + points[i + 1].dy * pageRect.height,
+                    );
+                    final midPoint = Offset(
+                      (p0.dx + p1.dx) / 2,
+                      (p0.dy + p1.dy) / 2,
+                    );
+                    path.quadraticBezierTo(
+                      p0.dx,
+                      p0.dy,
+                      midPoint.dx,
+                      midPoint.dy,
+                    );
                   }
+
+                  if (points.length > 1) {
+                    final lastPoint = Offset(
+                      pageRect.left + points.last.dx * pageRect.width,
+                      pageRect.top + points.last.dy * pageRect.height,
+                    );
+                    path.lineTo(lastPoint.dx, lastPoint.dy);
+                  }
+
+                  canvas.drawPath(path, paint);
                 }
-              },
-              // Paint drawings
-              (canvas, pageRect, page) {
-                final drawing = controller.getDrawingForPage(
-                  page.pageNumber - 1,
-                );
-                if (drawing == null) return;
-
-                for (final stroke in drawing.strokes) {
-                  if (stroke.isEraser) continue;
-
-                  final paint = Paint()
-                    ..color = stroke.color
-                    ..style = PaintingStyle.stroke
-                    ..strokeWidth = stroke.strokeWidth
-                    ..strokeCap = StrokeCap.round
-                    ..strokeJoin = StrokeJoin.round;
-
-                  final points = stroke.points;
-                  if (points.isEmpty) continue;
-
-                  if (points.length == 1) {
-                    // Draw a single point as a circle
-                    final p = Offset(
-                      pageRect.left + points.first.dx * pageRect.width,
-                      pageRect.top + points.first.dy * pageRect.height,
-                    );
-                    canvas.drawCircle(
-                      p,
-                      stroke.strokeWidth / 2,
-                      paint..style = PaintingStyle.fill,
-                    );
-                  } else {
-                    // Draw path
-                    final path = Path();
-                    final firstPoint = Offset(
-                      pageRect.left + points.first.dx * pageRect.width,
-                      pageRect.top + points.first.dy * pageRect.height,
-                    );
-                    path.moveTo(firstPoint.dx, firstPoint.dy);
-
-                    for (var i = 1; i < points.length - 1; i++) {
-                      final p0 = Offset(
-                        pageRect.left + points[i].dx * pageRect.width,
-                        pageRect.top + points[i].dy * pageRect.height,
-                      );
-                      final p1 = Offset(
-                        pageRect.left + points[i + 1].dx * pageRect.width,
-                        pageRect.top + points[i + 1].dy * pageRect.height,
-                      );
-                      final midPoint = Offset(
-                        (p0.dx + p1.dx) / 2,
-                        (p0.dy + p1.dy) / 2,
-                      );
-                      path.quadraticBezierTo(
-                        p0.dx,
-                        p0.dy,
-                        midPoint.dx,
-                        midPoint.dy,
-                      );
-                    }
-
-                    if (points.length > 1) {
-                      final lastPoint = Offset(
-                        pageRect.left + points.last.dx * pageRect.width,
-                        pageRect.top + points.last.dy * pageRect.height,
-                      );
-                      path.lineTo(lastPoint.dx, lastPoint.dy);
-                    }
-
-                    canvas.drawPath(path, paint);
-                  }
-                }
-              },
-            ],
-          ),
+              }
+            },
+          ],
         ),
+      );
+
+      // Always wrap with GestureDetector to keep widget tree structure
+      // stable (prevents PdfViewer from being recreated and losing scroll
+      // position when switching modes). In highlight/drawing/eraser mode,
+      // we simply don't handle the tap so text selection still works.
+      return GestureDetector(
+        behavior: (isHighlightMode || isDrawingOrEraser)
+            ? HitTestBehavior.translucent
+            : HitTestBehavior.opaque,
+        onTap: (isHighlightMode || isDrawingOrEraser)
+            ? null
+            : controller.toggleToolbar,
+        child: pdfViewerWidget,
       );
     });
   }
