@@ -28,6 +28,12 @@ class LibraryView extends GetView<LibraryController> {
         titleSpacing: 30,
         title: Obx(() => Text(l10n.tr('appName'))),
         actions: [
+          // Search toggle button
+          IconButton(
+            icon: const Icon(Iconsax.search_normal),
+            onPressed: controller.toggleSearch,
+            tooltip: l10n.tr('search'),
+          ),
           // View mode toggle button
           Obx(
             () => IconButton(
@@ -52,6 +58,7 @@ class LibraryView extends GetView<LibraryController> {
       body: Column(
         children: [
           _buildTabBar(l10n, theme),
+          Obx(() => _buildSearchBar(l10n, theme)),
           Expanded(child: Obx(() => _buildContent(l10n, context))),
         ],
       ),
@@ -99,6 +106,49 @@ class LibraryView extends GetView<LibraryController> {
             _buildTab(l10n.tr('favorites'), 1, theme, Iconsax.heart),
             _buildTab(l10n.tr('collections'), 2, theme, Iconsax.folder_2),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSearchBar(LocalizationService l10n, ThemeData theme) {
+    if (!controller.isSearchVisible.value) return const SizedBox.shrink();
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
+      child: TextField(
+        autofocus: true,
+        onChanged: controller.updateSearchQuery,
+        decoration: InputDecoration(
+          hintText: l10n.tr('searchDocuments'),
+          prefixIcon: const Icon(Iconsax.search_normal, size: 20),
+          suffixIcon: IconButton(
+            icon: const Icon(Icons.close_rounded, size: 20),
+            onPressed: controller.toggleSearch,
+          ),
+          isDense: true,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 10,
+          ),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(
+              color: theme.colorScheme.outline.withValues(alpha: 0.3),
+            ),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(
+              color: theme.colorScheme.outline.withValues(alpha: 0.3),
+            ),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: theme.colorScheme.primary),
+          ),
+          filled: true,
+          fillColor: theme.colorScheme.surfaceContainerHighest,
         ),
       ),
     );
@@ -160,11 +210,21 @@ class LibraryView extends GetView<LibraryController> {
       return _buildCollectionsContent(l10n, context);
     }
 
-    final documents = controller.selectedTabIndex.value == 0
-        ? controller.recentDocuments
-        : controller.favoriteDocuments;
+    // Access search query to make Obx react to changes
+    final _ = controller.searchQuery.value;
+    final documents = controller.filteredDocuments;
 
     if (documents.isEmpty) {
+      // If searching and no results, show search-specific empty state
+      if (controller.searchQuery.value.isNotEmpty) {
+        return EmptyState(
+          icon: Iconsax.search_normal,
+          title: l10n
+              .tr('noSearchResults')
+              .replaceAll('{query}', controller.searchQuery.value),
+          description: '',
+        );
+      }
       return EmptyState(
         icon: controller.selectedTabIndex.value == 0
             ? Iconsax.book

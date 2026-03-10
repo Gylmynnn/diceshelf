@@ -20,6 +20,10 @@ class LibraryController extends GetxController {
   final RxInt selectedTabIndex = 0.obs;
   final RxBool isLoading = false.obs;
 
+  /// Search
+  final RxString searchQuery = ''.obs;
+  final RxBool isSearchVisible = false.obs;
+
   /// Current library view mode (list, grid, staggered)
   final Rx<LibraryViewMode> viewMode = LibraryViewMode.list.obs;
 
@@ -224,6 +228,29 @@ class LibraryController extends GetxController {
 
   void setTabIndex(int index) {
     selectedTabIndex.value = index;
+  }
+
+  /// Toggle search bar visibility
+  void toggleSearch() {
+    isSearchVisible.value = !isSearchVisible.value;
+    if (!isSearchVisible.value) {
+      searchQuery.value = '';
+    }
+  }
+
+  /// Update search query
+  void updateSearchQuery(String query) {
+    searchQuery.value = query;
+  }
+
+  /// Get filtered documents based on current tab and search query
+  List<PdfDocument> get filteredDocuments {
+    final docs = selectedTabIndex.value == 0
+        ? recentDocuments.toList()
+        : favoriteDocuments.toList();
+    final query = searchQuery.value.toLowerCase().trim();
+    if (query.isEmpty) return docs;
+    return docs.where((d) => d.title.toLowerCase().contains(query)).toList();
   }
 
   /// Regenerate thumbnail for a document (if missing)

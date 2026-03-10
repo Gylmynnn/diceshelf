@@ -84,5 +84,10 @@
   "lockZoom": "Kunci Zoom",
   "clearDrawings": "Hapus Gambar",
   "clearDrawingsConfirm": "Apakah Anda yakin ingin menghapus semua gambar di halaman ini?",
-  "strokeWidth": "Ketebalan Garis"
+  "strokeWidth": "Ketebalan Garis",
+  "highlightCount": "{count} sorotan",
+  "searchDocuments": "Cari dokumen...",
+  "searchHighlights": "Cari sorotan...",
+  "searchCollections": "Cari koleksi...",
+  "noSearchResults": "Tidak ada hasil untuk \"{query}\""
 }

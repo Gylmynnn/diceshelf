@@ -15,6 +15,10 @@ class CollectionsController extends GetxController {
   final collections = <Collection>[].obs;
   final isLoading = true.obs;
 
+  /// Search
+  final searchQuery = ''.obs;
+  final isSearchVisible = false.obs;
+
   // For creating/editing collection
   final nameController = TextEditingController();
   final descriptionController = TextEditingController();
@@ -216,6 +220,32 @@ class CollectionsController extends GetxController {
   /// Reset form for new collection
   void prepareForCreate() {
     _clearForm();
+  }
+
+  /// Toggle search bar visibility
+  void toggleSearch() {
+    isSearchVisible.value = !isSearchVisible.value;
+    if (!isSearchVisible.value) {
+      searchQuery.value = '';
+    }
+  }
+
+  /// Update search query
+  void updateSearchQuery(String query) {
+    searchQuery.value = query;
+  }
+
+  /// Get filtered collections based on search query.
+  List<Collection> get filteredCollections {
+    final query = searchQuery.value.toLowerCase().trim();
+    if (query.isEmpty) return collections.toList();
+    return collections
+        .where(
+          (c) =>
+              c.name.toLowerCase().contains(query) ||
+              (c.description?.toLowerCase().contains(query) ?? false),
+        )
+        .toList();
   }
 
   /// Show collection picker dialog

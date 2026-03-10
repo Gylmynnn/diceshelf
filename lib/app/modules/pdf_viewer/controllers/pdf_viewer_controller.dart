@@ -125,17 +125,32 @@ class PdfViewerController extends GetxController {
 
     // Check if we need to jump to a specific highlight
     if (_jumpToHighlight != null) {
-      Future.delayed(const Duration(milliseconds: 300), () {
+      _waitForViewerReady(() {
         goToHighlight(_jumpToHighlight!);
         _jumpToHighlight = null;
       });
     } else if (document.lastPageIndex >= 0 &&
         document.lastPageIndex < doc.pages.length) {
       // Go to last read page (always restore, even if page 0)
-      Future.delayed(const Duration(milliseconds: 300), () {
+      _waitForViewerReady(() {
         goToPage(document.lastPageIndex);
       });
     }
+  }
+
+  /// Wait for the pdfrx PdfViewerController to be fully ready before executing action.
+  /// This prevents "Null check operator used on a null value" errors when the
+  /// internal widget state hasn't been attached yet.
+  void _waitForViewerReady(VoidCallback action, [int retries = 10]) {
+    if (pdfViewerController == null) return;
+    if (pdfViewerController!.isReady) {
+      action();
+      return;
+    }
+    if (retries <= 0) return;
+    Future.delayed(const Duration(milliseconds: 100), () {
+      _waitForViewerReady(action, retries - 1);
+    });
   }
 
   void _onSearchUpdate() {
@@ -265,26 +280,26 @@ class PdfViewerController extends GetxController {
 
     final rects = <Rect>[];
     for (final range in textRanges.ranges) {
-      // Get bounds for this range using fragments
-      final fragments = textRanges.pageText.fragments;
-      for (final fragment in fragments) {
-        // Check if fragment overlaps with our range
-        final fragStart = fragment.index;
-        final fragEnd = fragment.index + fragment.length;
+      // Use pdfrx's built-in precise rect computation via PdfTextRangeWithFragments
+      final rangeWithFragments = range.toTextRangeWithFragments(
+        textRanges.pageText,
+      );
+      if (rangeWithFragments == null) continue;
 
-        if (fragStart < range.end && fragEnd > range.start) {
-          // This fragment is part of selection
-          final bounds = fragment.bounds;
-          // Normalize to 0-1 range
-          rects.add(
-            Rect.fromLTRB(
-              bounds.left / pageWidth,
-              bounds.top / pageHeight,
-              bounds.right / pageWidth,
-              bounds.bottom / pageHeight,
-            ),
-          );
-        }
+      // enumerateRectsForRange() returns per-fragment/per-line PdfRect rects
+      // that precisely match the selected text portion.
+      // PdfRect uses PDF coordinates (origin at bottom-left, Y increases upward),
+      // so we flip Y-axis when normalizing to screen coordinates (origin at top-left).
+      for (final pdfRect in rangeWithFragments.enumerateRectsForRange()) {
+        // Normalize to 0-1 range with Y-axis flipped to screen coordinates
+        rects.add(
+          Rect.fromLTRB(
+            pdfRect.left / pageWidth,
+            (pageHeight - pdfRect.top) / pageHeight,
+            pdfRect.right / pageWidth,
+            (pageHeight - pdfRect.bottom) / pageHeight,
+          ),
+        );
       }
     }
 
@@ -477,6 +492,7 @@ class PdfViewerController extends GetxController {
   // Go to a specific highlight
   void goToHighlight(Highlight highlight) {
     if (pdfDocument == null || pdfViewerController == null) return;
+    if (!pdfViewerController!.isReady) return;
 
     final pageIndex = highlight.pageIndex;
     if (pageIndex < 0 || pageIndex >= pdfDocument!.pages.length) return;
@@ -493,22 +509,25 @@ class PdfViewerController extends GetxController {
     // Get the first highlight rect
     final firstRect = rects.first;
 
-    // Create rect in page coordinates for ensureVisible
+    // Convert from normalized screen coordinates back to PDF coordinates
+    // (flip Y-axis: screen Y -> PDF Y = pageHeight - screenY)
     final targetRect = pdf.PdfRect(
       firstRect.left * page.width,
-      firstRect.top * page.height,
+      (1.0 - firstRect.top) * page.height,
       firstRect.right * page.width,
-      firstRect.bottom * page.height,
+      (1.0 - firstRect.bottom) * page.height,
     );
 
-    // Calculate the rect for the viewer
-    final viewerRect = pdfViewerController!.calcRectForRectInsidePage(
-      pageNumber: pageIndex + 1,
-      rect: targetRect,
-    );
-
-    // Ensure the highlight is visible
-    pdfViewerController!.ensureVisible(viewerRect, margin: 50);
+    // First navigate to the page, then ensure the highlight rect is visible
+    pdfViewerController!.goToPage(pageNumber: pageIndex + 1);
+    Future.delayed(const Duration(milliseconds: 200), () {
+      if (pdfViewerController == null || !pdfViewerController!.isReady) return;
+      final viewerRect = pdfViewerController!.calcRectForRectInsidePage(
+        pageNumber: pageIndex + 1,
+        rect: targetRect,
+      );
+      pdfViewerController!.ensureVisible(viewerRect, margin: 50);
+    });
   }
 
   // Zoom lock operations
