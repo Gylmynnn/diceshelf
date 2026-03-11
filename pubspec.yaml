@@ -16,7 +16,7 @@ dependencies:
   get: ^4.7.3
 
   # PDF
-  pdfrx: ^1.0.95
+  pdfrx: ^2.2.24
   
   # File Handling
   file_picker: ^8.0.0+1
