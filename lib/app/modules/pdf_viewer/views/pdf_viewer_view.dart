@@ -39,7 +39,9 @@ class PdfViewerView extends GetView<PdfViewerController> {
             Obx(() {
               final showToolbar = controller.showToolbar.value;
               final currentPage = controller.currentPage.value;
-              if (!showToolbar) return const SizedBox.shrink();
+              final isAnnotating =
+                  controller.annotationMode.value != AnnotationMode.none;
+              if (!showToolbar || isAnnotating) return const SizedBox.shrink();
               return Positioned(
                 left: 0,
                 top: 100,
@@ -74,7 +76,9 @@ class PdfViewerView extends GetView<PdfViewerController> {
               final showToolbar = controller.showToolbar.value;
               final currentPage = controller.currentPage.value;
               final totalPages = controller.totalPages.value;
-              if (!showToolbar) return const SizedBox.shrink();
+              final isAnnotating =
+                  controller.annotationMode.value != AnnotationMode.none;
+              if (!showToolbar || isAnnotating) return const SizedBox.shrink();
               return Positioned(
                 right: 0,
                 top: 100,
@@ -159,13 +163,52 @@ class PdfViewerView extends GetView<PdfViewerController> {
       final isDrawingOrEraser =
           controller.annotationMode.value == AnnotationMode.drawing ||
           controller.annotationMode.value == AnnotationMode.eraser;
+      final isAnnotating = isHighlightMode || isDrawingOrEraser;
 
       final pdfViewerWidget = pdf.PdfViewer.file(
         controller.pdfFile.path,
         key: const ValueKey('pdf_viewer'),
         controller: controller.pdfViewerController,
         params: pdf.PdfViewerParams(
-          enableTextSelection: isHighlightMode,
+          textSelectionParams: isHighlightMode
+              ? pdf.PdfTextSelectionParams(
+                  enabled: true,
+                  // Disable selection handles so text can be selected by
+                  // tap-and-drag/swipe instead of requiring a long press
+                  // (the default behavior on touch devices).
+                  enableSelectionHandles: false,
+                  onTextSelectionChange: (textSelection) async {
+                    // Only store the selection data here; the dialog is
+                    // shown later when the finger is lifted (onPointerUp)
+                    // so the user can drag freely without the popup
+                    // interrupting mid-selection.
+                    if (textSelection.hasSelectedText) {
+                      final text = await textSelection.getSelectedText();
+                      final ranges = await textSelection
+                          .getSelectedTextRanges();
+                      if (text.isNotEmpty && ranges.isNotEmpty) {
+                        controller.pendingHighlightText = text;
+                        controller.pendingHighlightRanges = ranges;
+                      }
+                    } else {
+                      controller.pendingHighlightText = null;
+                      controller.pendingHighlightRanges = null;
+                    }
+                  },
+                )
+              : const pdf.PdfTextSelectionParams(enabled: false),
+          // Use pdfrx's built-in tap callback to toggle toolbar.
+          // The outer GestureDetector can't receive taps because pdfrx's
+          // internal GestureDetector (HitTestBehavior.opaque) consumes them.
+          onGeneralTap: isAnnotating
+              ? null
+              : (context, pdfController, details) {
+                  if (details.type == pdf.PdfViewerGeneralTapType.tap) {
+                    controller.toggleToolbar();
+                    return true;
+                  }
+                  return false;
+                },
           panEnabled: true,
           // Lock horizontal scroll when zoom is locked, allowing only vertical scrolling
           panAxis: isZoomLocked ? PanAxis.vertical : PanAxis.free,
@@ -188,15 +231,6 @@ class PdfViewerView extends GetView<PdfViewerController> {
           onViewerReady: (document, viewerController) {
             controller.onViewerReady(document, viewerController);
           },
-          // Handle text selection for highlighting
-          onTextSelectionChange: isHighlightMode
-              ? (selections) {
-                  if (selections.isNotEmpty) {
-                    // Show highlight button
-                    _showHighlightDialog(selections.first);
-                  }
-                }
-              : null,
           pagePaintCallbacks: [
             // Paint search results - always add callback, check inside
             (canvas, pageRect, page) {
@@ -304,23 +338,40 @@ class PdfViewerView extends GetView<PdfViewerController> {
         ),
       );
 
-      // Always wrap with GestureDetector to keep widget tree structure
-      // stable (prevents PdfViewer from being recreated and losing scroll
-      // position when switching modes). In highlight/drawing/eraser mode,
-      // we simply don't handle the tap so text selection still works.
-      return GestureDetector(
-        behavior: (isHighlightMode || isDrawingOrEraser)
-            ? HitTestBehavior.translucent
-            : HitTestBehavior.opaque,
-        onTap: (isHighlightMode || isDrawingOrEraser)
-            ? null
-            : controller.toggleToolbar,
+      // Always keep the same widget tree structure to prevent Flutter from
+      // unmounting/remounting the PdfViewer (which resets page position).
+      // In annotation modes, disable the tap so it doesn't interfere with
+      // text selection or drawing gestures.
+      return Listener(
+        // Show the highlight dialog only after the finger is lifted so the
+        // user can drag/swipe to select text without being interrupted.
+        onPointerUp: isHighlightMode
+            ? (_) {
+                // Small delay to let pdfrx finalize the selection and
+                // fire the debounced onTextSelectionChange callback.
+                Future.delayed(const Duration(milliseconds: 350), () {
+                  final text = controller.pendingHighlightText;
+                  final ranges = controller.pendingHighlightRanges;
+                  if (text != null &&
+                      text.isNotEmpty &&
+                      ranges != null &&
+                      ranges.isNotEmpty) {
+                    controller.pendingHighlightText = null;
+                    controller.pendingHighlightRanges = null;
+                    _showHighlightDialog(text, ranges);
+                  }
+                });
+              }
+            : null,
         child: pdfViewerWidget,
       );
     });
   }
 
-  void _showHighlightDialog(pdf.PdfTextRanges textRanges) {
+  void _showHighlightDialog(
+    String selectedText,
+    List<pdf.PdfPageTextRange> ranges,
+  ) {
     final l10n = Get.find<LocalizationService>();
     final theme = Theme.of(Get.context!);
 
@@ -336,7 +387,7 @@ class PdfViewerView extends GetView<PdfViewerController> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '"${textRanges.text}"',
+              '"$selectedText"',
               style: TextStyle(
                 color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
                 fontStyle: FontStyle.italic,
@@ -391,7 +442,7 @@ class PdfViewerView extends GetView<PdfViewerController> {
           ),
           TextButton(
             onPressed: () {
-              controller.addHighlightFromSelection(textRanges);
+              controller.addHighlightFromSelection(selectedText, ranges);
               Get.back();
             },
             child: Text(

@@ -135,7 +135,7 @@ class PdfService extends GetxService implements BasePdfService {
         final pdfImage = await page.render(
           fullWidth: renderWidth.toDouble(),
           fullHeight: renderHeight.toDouble(),
-          backgroundColor: const ui.Color(0xFFFFFFFF),
+          backgroundColor: 0xFFFFFFFF,
         );
 
         if (pdfImage == null) {

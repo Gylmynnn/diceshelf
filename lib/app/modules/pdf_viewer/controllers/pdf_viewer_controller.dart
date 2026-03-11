@@ -43,6 +43,10 @@ class PdfViewerController extends GetxController {
   final Rx<Color> selectedHighlightColor =
       EverblushColors.highlightColors[0].obs;
 
+  // Pending highlight selection - stored here so the dialog only shows on pointer up
+  String? pendingHighlightText;
+  List<pdf.PdfPageTextRange>? pendingHighlightRanges;
+
   // Drawings - with page index cache for O(1) lookup
   final RxList<Drawing> drawings = <Drawing>[].obs;
   final Map<int, Drawing> _drawingsByPage = {};
@@ -112,16 +116,20 @@ class PdfViewerController extends GetxController {
     totalPages.value = doc.pages.length;
     isLoading.value = false;
 
-    // Initialize text searcher
-    textSearcher = pdf.PdfTextSearcher(controller);
-    textSearcher!.addListener(_onSearchUpdate);
-
     // Update document page count if needed
     if (document.pageCount != doc.pages.length) {
       final updated = document.copyWith(pageCount: doc.pages.length);
       _storageService.documentsBox.put(document.id, updated);
       document = updated;
     }
+
+    // Initialize text searcher after controller is fully ready.
+    // PdfTextSearcher in pdfrx v2.x accesses controller.document internally,
+    // which requires isReady == true.
+    _waitForViewerReady(() {
+      textSearcher = pdf.PdfTextSearcher(controller);
+      textSearcher!.addListener(_onSearchUpdate);
+    });
 
     // Check if we need to jump to a specific highlight
     if (_jumpToHighlight != null) {
@@ -263,49 +271,67 @@ class PdfViewerController extends GetxController {
     highlights.refresh();
   }
 
-  Future<void> addHighlightFromSelection(pdf.PdfTextRanges textRanges) async {
+  Future<void> addHighlightFromSelection(
+    String selectedText,
+    List<pdf.PdfPageTextRange> textRanges,
+  ) async {
     if (pdfDocument == null) return;
+    if (selectedText.isEmpty || textRanges.isEmpty) return;
 
-    final page = textRanges.pageText.pageNumber;
-    final pageIndex = page - 1;
-
-    // Get the selected text
-    final selectedText = textRanges.text;
-    if (selectedText.isEmpty) return;
-
-    // Get the rects for the selection (normalized to page size 0-1)
-    final pdfPage = pdfDocument!.pages[pageIndex];
-    final pageWidth = pdfPage.width;
-    final pageHeight = pdfPage.height;
-
-    final rects = <Rect>[];
-    for (final range in textRanges.ranges) {
-      // Use pdfrx's built-in precise rect computation via PdfTextRangeWithFragments
-      final rangeWithFragments = range.toTextRangeWithFragments(
-        textRanges.pageText,
-      );
-      if (rangeWithFragments == null) continue;
-
-      // enumerateRectsForRange() returns per-fragment/per-line PdfRect rects
-      // that precisely match the selected text portion.
-      // PdfRect uses PDF coordinates (origin at bottom-left, Y increases upward),
-      // so we flip Y-axis when normalizing to screen coordinates (origin at top-left).
-      for (final pdfRect in rangeWithFragments.enumerateRectsForRange()) {
-        // Normalize to 0-1 range with Y-axis flipped to screen coordinates
-        rects.add(
-          Rect.fromLTRB(
-            pdfRect.left / pageWidth,
-            (pageHeight - pdfRect.top) / pageHeight,
-            pdfRect.right / pageWidth,
-            (pageHeight - pdfRect.bottom) / pageHeight,
-          ),
-        );
-      }
+    // Group ranges by page so cross-page selections create one highlight per page
+    final rangesByPage = <int, List<pdf.PdfPageTextRange>>{};
+    for (final range in textRanges) {
+      final pageIndex = range.pageNumber - 1;
+      rangesByPage.putIfAbsent(pageIndex, () => []);
+      rangesByPage[pageIndex]!.add(range);
     }
 
-    if (rects.isEmpty) return;
+    // Create a separate highlight for each page
+    for (final entry in rangesByPage.entries) {
+      final pageIndex = entry.key;
+      final pageRanges = entry.value;
 
-    await addHighlight(pageIndex: pageIndex, text: selectedText, rects: rects);
+      if (pageIndex < 0 || pageIndex >= pdfDocument!.pages.length) continue;
+
+      final pdfPage = pdfDocument!.pages[pageIndex];
+      final pageWidth = pdfPage.width;
+      final pageHeight = pdfPage.height;
+
+      final rects = <Rect>[];
+      final textParts = <String>[];
+
+      for (final range in pageRanges) {
+        // Collect text for this page's portion
+        final rangeText = range.text;
+        if (rangeText.isNotEmpty) {
+          textParts.add(rangeText);
+        }
+
+        // Use enumerateFragmentBoundingRects() for per-fragment/per-line PdfRects
+        // that precisely match the selected text portion.
+        // PdfRect uses PDF coordinates (origin at bottom-left, Y increases upward),
+        // so we flip Y-axis when normalizing to screen coordinates (origin at top-left).
+        for (final fragRect in range.enumerateFragmentBoundingRects()) {
+          final pdfRect = fragRect.bounds;
+          // Normalize to 0-1 range with Y-axis flipped to screen coordinates
+          rects.add(
+            Rect.fromLTRB(
+              pdfRect.left / pageWidth,
+              (pageHeight - pdfRect.top) / pageHeight,
+              pdfRect.right / pageWidth,
+              (pageHeight - pdfRect.bottom) / pageHeight,
+            ),
+          );
+        }
+      }
+
+      if (rects.isEmpty) continue;
+
+      // Use this page's text portion, or fall back to the full selected text
+      final pageText = textParts.isNotEmpty ? textParts.join() : selectedText;
+
+      await addHighlight(pageIndex: pageIndex, text: pageText, rects: rects);
+    }
   }
 
   Future<void> updateHighlightNote(String highlightId, String note) async {
